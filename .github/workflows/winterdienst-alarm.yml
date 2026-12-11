@@ -1,0 +1,37 @@
+name: Winterdienst-Alarm
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'   # alle 3 Stunden
+  workflow_dispatch:
+    inputs:
+      test:
+        description: 'Testnachricht schicken'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency: winterdienst-alarm
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Wetter prüfen und Alarme senden
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST: ${{ inputs.test }}
+        run: node alarm/alarm.mjs
+      - name: Gesendete Alarme merken
+        run: |
+          git config user.name "winterdienst-alarm"
+          git config user.email "actions@users.noreply.github.com"
+          git add alarm/state.json
+          git diff --cached --quiet || (git commit -m "Alarmstatus aktualisiert [skip ci]" && git push)
