@@ -231,8 +231,10 @@ function chart(svg,o){
     if(!vals.length){svg.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle">keine Daten</text>`;return}
     let lo=o.min!=null?Math.min(o.min,...vals):Math.min(...vals),hi=Math.max(...vals);if(o.zero){lo=Math.min(lo,0);hi=Math.max(hi,0)}
     if(o.minSpan&&hi-lo<o.minSpan)hi=lo+o.minSpan;if(hi-lo<1e-6)hi=lo+1;
+    const raw0=(hi-lo)/3,mag=10**Math.floor(Math.log10(raw0)),st=[1,2,2.5,5,10].map(k=>k*mag).find(k=>k>=raw0);
+    lo=Math.floor(lo/st+1e-9)*st;hi=Math.ceil(hi/st-1e-9)*st;
     const X=i=>pl+(W-pl-pr)*(n<2?0:i/(n-1)),Y=v=>pt+(H-pt-pb)*(1-(v-lo)/(hi-lo));let s='';
-    for(let t=0;t<=3;t++){const v=lo+(hi-lo)*t/3,y=Y(v);s+=`<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl-5}" y="${y+4}" text-anchor="end">${nf(v,hi-lo<3?1:0)}</text>`}
+    for(let v=lo;v<=hi+st/2;v+=st){const y=Y(v);s+=`<line x1="${pl}" x2="${W-pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl-5}" y="${y+4}" text-anchor="end">${nf(v,st<1?1:0)}</text>`}
     if(o.zero&&lo<0)s+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--mut)" stroke-dasharray="3 3"/>`;
     o.times.forEach((t,i)=>{const h=+t.slice(11,13);
       if(o.hourly){if(h%6===0&&i<n-1)s+=`<text x="${X(i)}" y="${H-6}" text-anchor="middle">${h}h</text>`}
