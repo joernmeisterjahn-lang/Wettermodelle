@@ -62,7 +62,21 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
 @media(min-width:700px){.now{grid-template-columns:repeat(4,minmax(0,1fr))}.k.big{grid-column:span 2}}
 </style>
+<style>
+.alarm{margin-top:16px;border-radius:16px;padding:14px;background:var(--card)}
+.alarm h2{font-size:18px;font-weight:800;margin-bottom:6px}
+.alarm.ok h2{color:var(--g)}
+.ev{display:grid;grid-template-columns:6px minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.ev:first-of-type{border-top:0}
+.ev i{border-radius:3px}
+.ev b{display:block;font-size:16px}
+.ev span{display:block;font-size:14px;color:var(--mut)}
+.ev .plan{color:var(--ink);font-weight:600}
+.tab .bd{display:inline-block;width:9px;height:9px;border-radius:50%;margin-left:7px;vertical-align:middle}
+.sel{height:44px;font:16px Figtree,sans-serif;border:1px solid var(--line);border-radius:12px;padding:0 10px;background:var(--card);color:var(--ink);width:100%}
+</style>
 <main class="wrap">
+<section class="alarm" id="alarm"></section>
 <section class="now" id="now"></section>
 
 <style>
@@ -126,8 +140,11 @@ th{font-weight:600;color:var(--mut);font-size:12px}
   <div class="wrap">
     <h3 style="margin:18px 0 4px">Modelle</h3>
     <div class="mods" id="mods"></div>
+    <h3 style="margin:22px 0 4px">Winterdienst-Alarm</h3>
+    <label class="mut" for="th" style="font-size:14px">Alarm auslösen, wenn mindestens so viele Modelle die Lage sehen:</label>
+    <select class="sel" id="th"><option value="0.2">20 % – sehr vorsichtig</option><option value="0.3">30 % – vorsichtig (empfohlen)</option><option value="0.5">50 % – nur bei Mehrheit</option></select>
     <h3 style="margin:22px 0 4px">Ort hinzufügen</h3>
-    <form class="add" id="addForm"><input id="q" placeholder="z. B. Woltersdorf" autocomplete="off"><button class="ib">Suchen</button></form>
+    <form class="add" id="addForm"><input id="q" placeholder="z. B. Großbeeren" autocomplete="off"><button class="ib">Suchen</button></form>
     <div class="res" id="res"></div>
     <div id="locList" style="margin-top:12px"></div>
   </div>
@@ -186,7 +203,7 @@ function deriveSnow(h,n,start){
 }
 
 /* ---------- Auswertung ---------- */
-function compute(){
+function compute(raw){
   const times=raw.times, n=times.length;
   const ms=MODELS.filter(m=>on.includes(m[0])&&raw.models[m[0]]);
   const H={};for(const m of ms)H[m[0]]=raw.models[m[0]];
@@ -211,7 +228,46 @@ function compute(){
     return {k,idx,per,tmin:med(P(x=>x.tmin)),tmax:med(P(x=>x.tmax)),pr:med(prs),prLo:mn(prs),prHi:mx(prs),p1,
       fresh:med(P(x=>x.fresh)),freshHi:mx(P(x=>x.fresh)),depth:med(P(x=>x.depth)),gust:med(P(x=>x.gust)),sun:med(P(x=>x.sun)),cloud:med(P(x=>x.cloud))};
   });
-  R={times,n,ms,H,C,days};
+  const A={times,n,ms,H,C,days};A.alarms=alarms(A);return A;
+}
+
+/* ---------- Winterdienst-Alarm ---------- */
+const AT={fz:['Glatteis – gefrierender Regen',3],uen:['Glätte – überfrierende Nässe',2],snow:['Schneefall, bleibt liegen',2],reif:['Reifglätte möglich',1]};
+const SEV=['var(--mut)','var(--y)','#ff7a00','var(--r)'];
+function alarms(A){
+  const {times,n,ms,H,C}=A,th=+ls.get('wm:th',0.3);
+  const nowKey=`${localDay()}T${pad(new Date().getHours())}:00`;let i0=times.indexOf(nowKey);if(i0<0)i0=0;
+  const end=Math.min(n,i0+120),P={fz:[],uen:[],snow:[],reif:[]};
+  for(let i=i0;i<end;i++){const c={fz:0,uen:0,snow:0,reif:0},k={fz:0,uen:0,snow:0,reif:0};
+    for(const m of ms){const h=H[m[0]],t=h.temperature_2m[i],p=h.precipitation[i];if(t==null||p==null)continue;
+      const rn=h.rain?.[i];if(rn!=null){k.fz++;if(rn+(h.showers?.[i]||0)>=0.1&&t<=0)c.fz++}
+      k.snow++;if((h._fresh[i]||0)>=0.1&&t<=1)c.snow++;
+      k.uen++;if(t<=0&&i>=6){let wet=0,warm=false;for(let j=i-6;j<i;j++){const tj=h.temperature_2m[j],pj=h.precipitation[j];if(tj==null||pj==null)continue;if(tj>0){warm=true;wet+=pj-(h._fresh[j]||0)/8}}
+        const melt=(h._depth[i-6]??0)-(h._depth[i]??0);if(warm&&(wet>=0.3||melt>=0.5))c.uen++}
+      const rh=h.relative_humidity_2m[i],w=h.wind_speed_10m[i],cl=h.cloud_cover[i];
+      if(rh!=null&&w!=null){k.reif++;if(t<=0&&rh>=95&&w<10&&(cl??100)<50&&p<0.05)c.reif++}}
+    for(const x in P)P[x].push(k[x]?c[x]/k[x]:0)}
+  const ev=[];
+  for(const x in P){let s=-1,last=-9;const push=(a,b)=>{const idx=[];for(let i=a;i<=b;i++)idx.push(i0+i);
+      const pmax=Math.max(...P[x].slice(a,b+1)),e={type:x,from:times[i0+a],to:times[i0+b],p:pmax,n:ms.length,sev:AT[x][1]};
+      if(x==='snow'){const sums=ms.map(m=>sum(idx.map(i=>H[m[0]]._fresh[i]))).filter(v=>v!=null);e.amt=med(sums);e.lo=mn(sums);e.hi=mx(sums);
+        e.lies=(C._depth[i0+b]??0)>=0.5;if(!e.lies&&e.amt<1)return;e.sev=e.amt>=5?3:e.amt>=1?2:1;if(!e.lies)e.sev=1}
+      ev.push(e)};
+    P[x].forEach((v,i)=>{if(v>=th){if(s<0||i-last>3){if(s>=0)push(s,last);s=i}last=i}});if(s>=0)push(s,last)}
+  return ev.sort((a,b)=>a.from<b.from?-1:1);
+}
+const fmtT=t=>`${dayLabel(t.slice(0,10)).wd} ${+t.slice(8,10)}.${+t.slice(5,7)}., ${t.slice(11,13)} Uhr`;
+function renderAlarm(){
+  const ev=R.alarms,el=$('#alarm');
+  if(!ev.length){el.className='alarm ok';el.innerHTML='<h2>Kein Winterdienst nötig</h2><div class="mut" style="font-size:14px">Keine Glätte und kein liegenbleibender Schnee in den nächsten 5 Tagen.</div>';return}
+  el.className='alarm';
+  el.innerHTML=`<h2>Winterdienst-Alarm</h2>`+ev.map(e=>{const st=new Date(e.from.replace('T',' ').replace(/-/g,'/'));st.setHours(st.getHours()-2);
+    const plan=`${WD[st.getDay()]} ${pad(st.getHours())}:00`;
+    const amt=e.type==='snow'?` · ${nf(e.amt,0)} cm (${nf(e.lo,0)}–${nf(e.hi,0)})${e.lies?'':' · taut wohl schnell'}`:'';
+    return`<div class="ev"><i style="background:${SEV[e.sev]}"></i><div><b>${AT[e.type][0]}</b>
+     <span class="num">${fmtT(e.from)}${e.to!==e.from?` bis ${e.to.slice(0,10)===e.from.slice(0,10)?e.to.slice(11,13)+' Uhr':fmtT(e.to)}`:''}</span>
+     <span>${Math.round(e.p*100)} % der Modelle${amt}</span>
+     ${e.sev>=2?`<span class="plan">Einsatz bereit bis ${plan}</span>`:''}</div></div>`}).join('');
 }
 function ampel(p){if(p==null)return['var(--mut)','–'];const c=Math.abs(p-.5)*2;return c>=.6?['var(--g)','einig']:c>=.2?['var(--y)','teils']:['var(--r)','uneinig']}
 function kind(d){if((d.fresh??0)>=0.5)return'snow';if((d.pr??0)>=1)return'rain';if(d.sun!=null&&d.sun/3600>=4)return'sun';if((d.cloud??0)>=75)return'cloud';return'part'}
@@ -253,6 +309,7 @@ function render(){
   const nowKey=`${localDay()}T${pad(new Date().getHours())}:00`;let i=times.indexOf(nowKey);if(i<0)i=0;
   const [ac,at]=ampel(C.agree[i]);const pr=C.precipitation[i], fr=C._fresh[i];
   const typ=pr==null?'–':pr<0.1?'trocken':fr>=0.1&&C._fresh[i]*10/8>=pr*0.5?'Schnee':fr>0.02?'Schneeregen':'Regen';
+  renderAlarm();
   $('#now').innerHTML=`
    <div class="k big"><div><div class="l">Jetzt · ${esc(locs[cur].name)}${raw.elev!=null?` · ${nf(raw.elev)} m`:''}</div><div class="v num">${nf(C.temperature_2m[i],1)} °C</div><div class="s">gefühlt ${nf(C.apparent_temperature[i],0)} °C · Spanne ${nf(C.temperature_2m_lo[i],1)} bis ${nf(C.temperature_2m_hi[i],1)} °C</div></div>
      <div><div class="l">Niederschlag diese Stunde</div><div class="v num" style="font-size:28px">${nf(pr,1)} mm</div><div class="s"><span class="dot" style="background:${ac}"></span>${typ} · ${C.agree[i]==null?'–':Math.round(C.agree[i]*100)+' % der Modelle'}</div></div></div>
@@ -296,27 +353,39 @@ function openDay(j){
 }
 
 /* ---------- Laden ---------- */
-async function load(force){
-  const L=locs[cur],key=`wm:data:${L.lat},${L.lon}`;
-  renderTabs();
-  const cached=ls.get(key,null);
-  if(cached){raw=cached;compute();render()}
-  if(!force&&cached&&Date.now()-cached.ts<30*60e3){setStatus();return}
-  $('#status').textContent='Lade Modelle …';
-  const base=`https://api.open-meteo.com/v1/forecast?latitude=${L.lat}&longitude=${L.lon}&timezone=Europe%2FBerlin&forecast_days=10`;
-  let done=0;
-  const res=await Promise.allSettled(MODELS.map(m=>fetch(`${base}&hourly=${HV}&models=${m[0]}`).then(r=>r.ok?r.json():Promise.reject(r.status)).finally(()=>{done++;$('#status').textContent=`Lade Modelle … ${done}/${MODELS.length}`})));
+const keyOf=L=>`wm:data:${L.lat},${L.lon}`;
+async function fetchLoc(L,prog){
+  const base=`https://api.open-meteo.com/v1/forecast?latitude=${L.lat}&longitude=${L.lon}&timezone=Europe%2FBerlin&forecast_days=10`;let done=0;
+  const res=await Promise.allSettled(MODELS.map(m=>fetch(`${base}&hourly=${HV}&models=${m[0]}`).then(r=>r.ok?r.json():Promise.reject(r.status)).finally(()=>{done++;prog&&prog(done)})));
   const ok=res.map((r,i)=>[MODELS[i][0],r.status==='fulfilled'?r.value:null]).filter(([,v])=>v&&v.hourly&&v.hourly.precipitation?.some(x=>x!=null));
-  if(!ok.length){$('#status').textContent=cached?'Offline – zeige gespeicherte Daten.':'Keine Verbindung zu Open-Meteo.';return}
+  if(!ok.length)return null;
   const times=ok[0][1].hourly.time;const models={};
   for(const [id,j] of ok){const pos=new Map(j.hourly.time.map((t,i)=>[t,i]));const h={};
     for(const v of HV.split(','))h[v]=times.map(t=>{const a=j.hourly[v];const k=pos.get(t);return a&&k!=null?a[k]:null});models[id]=h}
-  raw={ts:Date.now(),times,models,elev:ok[0][1].elevation??null};ls.set(key,raw);
-  compute();render();setStatus();
+  const d={ts:Date.now(),times,models,elev:ok[0][1].elevation??null};ls.set(keyOf(L),d);return d;
 }
+const fresh=d=>d&&Date.now()-d.ts<30*60e3;
+async function load(force){
+  const L=locs[cur],me=cur;renderTabs();
+  const cached=ls.get(keyOf(L),null);
+  if(cached){raw=cached;R=compute(raw);render()}
+  if(force||!fresh(cached)){
+    $('#status').textContent='Lade Modelle …';
+    const d=await fetchLoc(L,n=>{if(cur===me)$('#status').textContent=`Lade Modelle … ${n}/${MODELS.length}`});
+    if(cur!==me)return;
+    if(!d){$('#status').textContent=cached?'Offline – zeige gespeicherte Daten.':'Keine Verbindung zu Open-Meteo.';return}
+    raw=d;R=compute(raw);render()}
+  setStatus();renderTabs();loadOthers();
+}
+let bgBusy=false;
+async function loadOthers(){if(bgBusy)return;bgBusy=true;
+  for(let i=0;i<locs.length;i++){if(i===cur)continue;if(!fresh(ls.get(keyOf(locs[i]),null))){await fetchLoc(locs[i]);renderTabs()}}
+  bgBusy=false}
 function setStatus(){const t=new Date(raw.ts);$('#status').textContent=`Stand ${pad(t.getHours())}:${pad(t.getMinutes())} · ${R.ms.length} von ${MODELS.length} Modellen aktiv`}
-function renderTabs(){$('#tabs').innerHTML=locs.map((l,i)=>`<button class="tab" data-l="${i}" aria-pressed="${i===cur}">${esc(l.name)}</button>`).join('')}
+function locSev(i){if(i===cur&&R)return Math.max(0,...R.alarms.map(e=>e.sev));const d=ls.get(keyOf(locs[i]),null);if(!d)return 0;try{return Math.max(0,...compute(d).alarms.map(e=>e.sev))}catch(e){return 0}}
+function renderTabs(){$('#tabs').innerHTML=locs.map((l,i)=>{const sv=locSev(i);return`<button class="tab" data-l="${i}" aria-pressed="${i===cur}">${esc(l.name)}${sv>=2?`<span class="bd" style="background:${SEV[sv]}" title="Winterdienst-Alarm"></span>`:''}</button>`}).join('')}
 function renderSettings(){
+  $('#th').value=String(ls.get('wm:th',0.3));
   $('#mods').innerHTML=MODELS.map(m=>`<label><input type="checkbox" value="${m[0]}" ${on.includes(m[0])?'checked':''}><span class="dot" style="background:${m[3]}"></span><span>${m[1]}<small>${m[2]}${raw&&!raw.models[m[0]]?' · für diesen Ort nicht verfügbar':''}</small></span></label>`).join('');
   $('#locList').innerHTML=locs.map((l,i)=>`<div class="res"><button data-rm="${i}">✕ ${esc(l.name)} entfernen</button></div>`).join('');
 }
@@ -325,10 +394,11 @@ document.addEventListener('click',e=>{
   const t=e.target.closest('[data-l],[data-d],[data-close],[data-rm],[data-add]');if(!t)return;
   if(t.dataset.l!=null){cur=+t.dataset.l;ls.set('wm:cur',cur);load()}
   else if(t.dataset.d!=null)openDay(+t.dataset.d);
-  else if(t.dataset.close!=null){t.closest('.sheet').classList.remove('open');document.body.style.overflow='';if(t.closest('#settings')&&raw){compute();render();setStatus()}}
+  else if(t.dataset.close!=null){t.closest('.sheet').classList.remove('open');document.body.style.overflow='';if(t.closest('#settings')&&raw){R=compute(raw);render();setStatus();renderTabs()}}
   else if(t.dataset.rm!=null){if(locs.length<2)return;locs.splice(+t.dataset.rm,1);ls.set('wm:locs',locs);cur=0;ls.set('wm:cur',0);renderSettings();load()}
   else if(t.dataset.add!=null){const a=JSON.parse(t.dataset.add);locs.push(a);ls.set('wm:locs',locs);cur=locs.length-1;ls.set('wm:cur',cur);$('#res').innerHTML='';$('#q').value='';renderSettings();load()}
 });
+$('#th').addEventListener('change',e=>ls.set('wm:th',+e.target.value));
 $('#mods').addEventListener('change',()=>{on=[...document.querySelectorAll('#mods input:checked')].map(x=>x.value);ls.set('wm:models',on)});
 $('#btnModels').onclick=()=>{renderSettings();$('#settings').classList.add('open');document.body.style.overflow='hidden'};
 $('#btnReload').onclick=()=>load(true);
@@ -338,7 +408,7 @@ $('#addForm').addEventListener('submit',async e=>{e.preventDefault();const v=$('
   catch(err){$('#res').textContent='Suche nicht erreichbar.'}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.sheet.open [data-close]').forEach(b=>b.click())});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&raw&&Date.now()-raw.ts>30*60e3)load()});
-window.__wm={compute,deriveSnow,get R(){return R},set raw(v){raw=v},render};
+window.__wm={deriveSnow,get R(){return R},set raw(v){raw=v},render};
 load();
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
