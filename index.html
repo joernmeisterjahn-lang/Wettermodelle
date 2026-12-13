@@ -211,7 +211,22 @@ const localDay=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(
 const dayLabel=s=>{const [y,m,d]=s.split('-').map(Number);const dt=new Date(y,m-1,d);return {wd:s===localDay()?'Heute':WD[dt.getDay()],dm:`${d}.${m}.`}};
 
 let locs=ls.get('wm:locs',DEF_LOCS), cur=ls.get('wm:cur',0), on=ls.get('wm:models',MODELS.map(m=>m[0]));
+if(!locs.some(l=>l.gps)){locs.unshift({name:'Mein Standort',gps:true,lat:null,lon:null});cur=ls.get('wm:cur',null)==null?0:cur+1;ls.set('wm:locs',locs);ls.set('wm:cur',cur)}
 if(cur>=locs.length)cur=0;
+const PIN='<svg width="13" height="15" viewBox="0 0 13 15" aria-hidden="true" style="margin-right:6px;vertical-align:-2px"><path d="M6.5 0A5.5 5.5 0 0 0 1 5.5C1 9.6 6.5 15 6.5 15S12 9.6 12 5.5A5.5 5.5 0 0 0 6.5 0zm0 7.6a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2z" fill="currentColor"/></svg>';
+const lname=l=>l.gps?(l.place||'Mein Standort'):l.name;
+const dist=(a,b,c,d)=>{const r=Math.PI/180,x=(d-b)*r*Math.cos((a+c)/2*r),y=(c-a)*r;return 6371*Math.hypot(x,y)};
+let watchId=null;
+async function placeName(lat,lon){try{const j=await (await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=de`)).json();return j.locality||j.city||j.principalSubdivision||null}catch(e){return null}}
+async function setGps(lat,lon){const g=locs.find(l=>l.gps);g.lat=Math.round(lat*100)/100;g.lon=Math.round(lon*100)/100;g.place=await placeName(g.lat,g.lon)||`${g.lat.toFixed(2)}, ${g.lon.toFixed(2)}`;ls.set('wm:locs',locs)}
+function locate(){return new Promise(ok=>{if(!navigator.geolocation){$('#status').textContent='Standort wird von diesem Gerät nicht unterstützt.';return ok(false)}
+  $('#status').textContent='Suche Standort …';
+  navigator.geolocation.getCurrentPosition(async p=>{await setGps(p.coords.latitude,p.coords.longitude);ok(true)},
+    e=>{$('#status').textContent=e.code===1?'Standort nicht freigegeben – in den Einstellungen des Handys erlauben.':'Standort konnte nicht ermittelt werden.';ok(false)},{enableHighAccuracy:false,timeout:15000,maximumAge:300000})})}
+function watchGps(){if(watchId!=null||!navigator.geolocation)return;
+  watchId=navigator.geolocation.watchPosition(async p=>{const g=locs.find(l=>l.gps);if(!g||g.lat==null)return;
+    if(dist(g.lat,g.lon,p.coords.latitude,p.coords.longitude)>=3){await setGps(p.coords.latitude,p.coords.longitude);if(locs[cur]===g)load()}},()=>{},{enableHighAccuracy:false,maximumAge:300000})}
+function stopWatch(){if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null}}
 let raw=null, R=null;
 
 /* ---------- Statistik ---------- */
@@ -346,7 +361,7 @@ function render(){
   const typ=pr==null?'–':pr<0.1?'trocken':fr>=0.1&&C._fresh[i]*10/8>=pr*0.5?'Schnee':fr>0.02?'Schneeregen':'Regen';
   renderAlarm();
   $('#now').innerHTML=`
-   <div class="k big"><div><div class="l">Jetzt · ${esc(locs[cur].name)}${raw.elev!=null?` · ${nf(raw.elev)} m`:''}</div><div class="v num">${nf(C.temperature_2m[i],1)} °C</div><div class="s">gefühlt ${nf(C.apparent_temperature[i],0)} °C · Spanne ${nf(C.temperature_2m_lo[i],1)} bis ${nf(C.temperature_2m_hi[i],1)} °C</div></div>
+   <div class="k big"><div><div class="l">Jetzt · ${esc(lname(locs[cur]))}${raw.elev!=null?` · ${nf(raw.elev)} m`:''}</div><div class="v num">${nf(C.temperature_2m[i],1)} °C</div><div class="s">gefühlt ${nf(C.apparent_temperature[i],0)} °C · Spanne ${nf(C.temperature_2m_lo[i],1)} bis ${nf(C.temperature_2m_hi[i],1)} °C</div></div>
      <div><div class="l">Niederschlag diese Stunde</div><div class="v num" style="font-size:28px">${nf(pr,1)} mm</div><div class="s"><span class="dot" style="background:${ac}"></span>${typ} · ${C.agree[i]==null?'–':Math.round(C.agree[i]*100)+' % der Modelle'}</div></div></div>
    <div class="k"><div class="l">Schneehöhe</div><div class="v num">${nf(C._depth[i],0)} cm</div><div class="s">laut Modellen ${nf(C.snow_depth[i]!=null?C.snow_depth[i]*100:null,0)} cm</div></div>
    <div class="k"><div class="l">Neuschnee 48 h</div><div class="v num">${nf(sum(C._fresh.slice(i,i+48)),0)} cm</div><div class="s">Nullgradgrenze ${nf(C.freezing_level_height[i],0)} m</div></div>`;
@@ -364,7 +379,7 @@ function render(){
 
 function openDay(j){
   const d=R.days[j],L=dayLabel(d.k),{H,C,ms,times}=R,idx=d.idx,ts=idx.map(i=>times[i]);
-  $('#dTitle').textContent=`${L.wd}, ${L.dm} · ${locs[cur].name}`;
+  $('#dTitle').textContent=`${L.wd}, ${L.dm} · ${lname(locs[cur])}`;
   const sl=a=>idx.map(i=>a[i]);
   const legend=d.per.map(p=>`<span><i style="background:${p.col}"></i>${esc(p.name)}</span>`).join('')+'<span><i style="background:var(--ink);height:4px"></i>Median</span>';
   const rows=idx.map(i=>`<tr><td>${times[i].slice(11,16)}</td><td>${nf(C.temperature_2m[i],1)}</td><td>${nf(C.apparent_temperature[i],0)}</td><td>${nf(C.precipitation[i],1)}</td><td>${nf(C.precipitation_lo[i],1)}–${nf(C.precipitation_hi[i],1)}</td><td>${C.agree[i]==null?'–':Math.round(C.agree[i]*100)}</td><td>${nf(C._fresh[i],1)}</td><td>${nf(C._depth[i],0)}</td><td>${nf(C.freezing_level_height[i],0)}</td><td>${nf(C.cloud_cover[i],0)}</td><td>${nf(C.cloud_cover_low[i],0)}/${nf(C.cloud_cover_mid[i],0)}/${nf(C.cloud_cover_high[i],0)}</td><td>${nf(C.sunshine_duration[i]!=null?C.sunshine_duration[i]/60:null,0)}</td><td>${nf(C.wind_speed_10m[i],0)}</td><td>${nf(C.wind_gusts_10m[i],0)}</td><td>${nf(C.wind_direction_10m[i],0)}</td><td>${nf(C.relative_humidity_2m[i],0)}</td><td>${nf(C.dew_point_2m[i],1)}</td><td>${nf(C.visibility[i]!=null?C.visibility[i]/1000:null,1)}</td><td>${nf(C.pressure_msl[i],0)}</td><td>${nf(C.uv_index[i],1)}</td><td>${nf(C.cape[i],0)}</td></tr>`).join('');
@@ -401,7 +416,9 @@ async function fetchLoc(L,prog){
 }
 const fresh=d=>d&&Date.now()-d.ts<30*60e3;
 async function load(force){
-  const L=locs[cur],me=cur;renderTabs();
+  const L=locs[cur],me=cur;
+  if(L.gps){if(L.lat==null||force){if(!await locate()){renderTabs();return}}watchGps()}else stopWatch();
+  renderTabs();
   const cached=ls.get(keyOf(L),null);
   if(cached){raw=cached;R=compute(raw);render()}
   if(force||!fresh(cached)){
@@ -414,15 +431,15 @@ async function load(force){
 }
 let bgBusy=false;
 async function loadOthers(){if(bgBusy)return;bgBusy=true;
-  for(let i=0;i<locs.length;i++){if(i===cur)continue;if(!fresh(ls.get(keyOf(locs[i]),null))){await fetchLoc(locs[i]);renderTabs()}}
+  for(let i=0;i<locs.length;i++){if(i===cur||locs[i].lat==null)continue;if(!fresh(ls.get(keyOf(locs[i]),null))){await fetchLoc(locs[i]);renderTabs()}}
   bgBusy=false}
 function setStatus(){const t=new Date(raw.ts);$('#status').textContent=`Stand ${pad(t.getHours())}:${pad(t.getMinutes())} · ${R.ms.length} von ${MODELS.length} Modellen aktiv`}
-function locSev(i){if(i===cur&&R)return Math.max(0,...R.alarms.map(e=>e.sev));const d=ls.get(keyOf(locs[i]),null);if(!d)return 0;try{return Math.max(0,...compute(d).alarms.map(e=>e.sev))}catch(e){return 0}}
-function renderTabs(){$('#tabs').innerHTML=locs.map((l,i)=>{const sv=locSev(i);return`<button class="tab" data-l="${i}" aria-pressed="${i===cur}">${esc(l.name)}${sv>=2?`<span class="bd" style="background:${SEV[sv]}" title="Winterdienst-Alarm"></span>`:''}</button>`}).join('')}
+function locSev(i){if(locs[i].lat==null)return 0;if(i===cur&&R)return Math.max(0,...R.alarms.map(e=>e.sev));const d=ls.get(keyOf(locs[i]),null);if(!d)return 0;try{return Math.max(0,...compute(d).alarms.map(e=>e.sev))}catch(e){return 0}}
+function renderTabs(){$('#tabs').innerHTML=locs.map((l,i)=>{const sv=locSev(i);return`<button class="tab" data-l="${i}" aria-pressed="${i===cur}">${l.gps?PIN+esc(l.place||'Mein Standort'):esc(l.name)}${sv>=2?`<span class="bd" style="background:${SEV[sv]}" title="Winterdienst-Alarm"></span>`:''}</button>`}).join('')}
 function renderSettings(){
   $('#th').value=String(ls.get('wm:th',0.3));
   $('#mods').innerHTML=MODELS.map(m=>`<label><input type="checkbox" value="${m[0]}" ${on.includes(m[0])?'checked':''}><span class="dot" style="background:${m[3]}"></span><span>${m[1]}<small>${m[2]}${raw&&!raw.models[m[0]]?' · für diesen Ort nicht verfügbar':''}</small></span></label>`).join('');
-  $('#locList').innerHTML=locs.map((l,i)=>`<div class="res"><button data-rm="${i}">✕ ${esc(l.name)} entfernen</button></div>`).join('');
+  $('#locList').innerHTML=locs.map((l,i)=>l.gps?'':`<div class="res"><button data-rm="${i}">✕ ${esc(l.name)} entfernen</button></div>`).join('');
 }
 
 document.addEventListener('click',e=>{
@@ -430,7 +447,7 @@ document.addEventListener('click',e=>{
   if(t.dataset.l!=null){cur=+t.dataset.l;ls.set('wm:cur',cur);load()}
   else if(t.dataset.d!=null)openDay(+t.dataset.d);
   else if(t.dataset.close!=null){t.closest('.sheet').classList.remove('open');document.body.style.overflow='';if(t.closest('#settings')&&raw){R=compute(raw);render();setStatus();renderTabs()}}
-  else if(t.dataset.rm!=null){if(locs.length<2)return;locs.splice(+t.dataset.rm,1);ls.set('wm:locs',locs);cur=0;ls.set('wm:cur',0);renderSettings();load()}
+  else if(t.dataset.rm!=null){if(locs.length<2)return;locs.splice(+t.dataset.rm,1);ls.set('wm:locs',locs);cur=Math.max(0,locs.findIndex(l=>!l.gps));ls.set('wm:cur',cur);renderSettings();load()}
   else if(t.dataset.add!=null){const a=JSON.parse(t.dataset.add);locs.push(a);ls.set('wm:locs',locs);cur=locs.length-1;ls.set('wm:cur',cur);$('#res').innerHTML='';$('#q').value='';renderSettings();load()}
 });
 $('#th').addEventListener('change',e=>ls.set('wm:th',+e.target.value));
@@ -462,7 +479,7 @@ async function initMap(){
   await mapData();
 }
 function drawDots(){if(!M.map)return;const LF=window.L;M.dots.clearLayers();
-  locs.forEach(l=>LF.marker([l.lat,l.lon],{icon:LF.divIcon({className:'',html:'<div class="dotm"></div>',iconSize:[12,12]}),interactive:false,keyboard:false}).addTo(M.dots))}
+  locs.filter(l=>l.lat!=null).forEach(l=>LF.marker([l.lat,l.lon],{icon:LF.divIcon({className:'',html:'<div class="dotm"></div>',iconSize:[12,12]}),interactive:false,keyboard:false}).addTo(M.dots))}
 async function loadGrid(lc){
   const key=`wm:grid:${lc.lat},${lc.lon}`,c=ls.get(key,null);if(c&&Date.now()-c.ts<60*60e3)return c;
   const NX=13,NY=13,dx=0.25,dy=0.15,lat0=lc.lat-(NY-1)/2*dy,lon0=lc.lon-(NX-1)/2*dx,la=[],lo=[];
@@ -542,7 +559,7 @@ function drawTemp(f){
   M.wl=isoLayer(g,at,2,v=>`${v}°`,L=>L===0?{color:'#1c7ed6',weight:2.8,opacity:.95}:L%4===0?{color:'#343a40',weight:1,opacity:.6}:null).addTo(M.map);
   $('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`;
   const k=nearK(g),lc=locs[cur],parts=[['Boden','temperature_2m'],['850 hPa','temperature_850hPa'],['700 hPa','temperature_700hPa'],['500 hPa','temperature_500hPa']].map(([n,v])=>`${n} ${nf(g.h[v][k][t],0)} °C`);
-  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: ${parts.join(' · ')}</b><br>${TNOTE}`;
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lname(lc))}: ${parts.join(' · ')}</b><br>${TNOTE}`;
 }
 function drawTherm(f){
   const g=M.thg,t=f.idx[0],K=g.NX*g.NY,val=new Float32Array(K);
@@ -553,7 +570,7 @@ function drawTherm(f){
   const r=thermal(g,nearK(g),t),lc=locs[cur];
   const txt=!r?'keine Daten':r.w<0.3?'keine nutzbare Thermik':`w* ${nf(r.w,1)} m/s · Thermik bis ca. ${nf(Math.min(r.top,r.cb),0)} m NN${r.cu?` · Cumulus, Basis ca. ${nf(r.cb,0)} m NN`:' · blau (ohne Wolken)'}`;
   const uk=up?up[nearK(g)]?.[t]??null:null,utxt=uk==null?(up?'':'<br>Wolken-/Gewitteraufwind: nur für die nächsten 48 h verfügbar (ICON-D2).'):`<br>Stärkster Aufwind in Wolken (bis 10 km, ICON-D2): ${nf(uk,1)} m/s${uk>=8?' – Gewitter/Cb, für Flieger gefährlich':uk>=4?' – kräftige Quellbewölkung':''}`;
-  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: ${txt}${utxt}</b><br>${all?'Farbe = stärkerer Wert aus Trockenthermik (w*) und Aufwind in Wolken/Gewittern (ICON-D2). ':''}${THNOTE}`;
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lname(lc))}: ${txt}${utxt}</b><br>${all?'Farbe = stärkerer Wert aus Trockenthermik (w*) und Aufwind in Wolken/Gewittern (ICON-D2). ':''}${THNOTE}`;
 }
 async function mapData(){
   if(!M.map)return;stopPlay();const lc=locs[cur];
@@ -641,7 +658,7 @@ function drawWind(f){
   $('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`;
   const lc=locs[cur],ci=Math.round((lc.lon-g.lon0)/g.dx),cj=Math.round((lc.lat-g.lat0)/g.dy),ck=cj*g.NX+ci;
   const dn=['N','NO','O','SO','S','SW','W','NW'][Math.round(((g.wd[ck][t]??0)%360)/45)%8];
-  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: Wind aus ${dn}, ${nf(g.ws[ck][t],0)} km/h, Böen ${nf(g.wg[ck][t],0)} km/h, ${nf(g.pr[ck][t],0)} hPa</b><br>${WDNOTE}`;
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lname(lc))}: Wind aus ${dn}, ${nf(g.ws[ck][t],0)} km/h, Böen ${nf(g.wg[ck][t],0)} km/h, ${nf(g.pr[ck][t],0)} hPa</b><br>${WDNOTE}`;
 }
 function stopPlay(){clearInterval(M.timer);M.timer=null;$('#play').textContent='▶'}
 $('#play').onclick=()=>{if(M.timer){stopPlay();return}if(!M.frames.length)return;$('#play').textContent='❚❚';
