@@ -108,6 +108,9 @@ svg text{font:11px Figtree,system-ui,sans-serif;fill:var(--mut)}
 .scale span::before{content:"";position:absolute;left:1px;right:1px;top:0;height:10px;border-radius:2px;background:var(--c)}
 .leaflet-container{font:12px Figtree,system-ui,sans-serif}
 .osm-dark{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
+.segs{max-width:100%;overflow-x:auto;scrollbar-width:none}.segs button{flex:none}
+.scale.grad span::before{background:none}
+.gbar{height:10px;border-radius:3px;margin-top:8px}
 .iso{font:600 11px Figtree,sans-serif;color:var(--ink);background:var(--bg);padding:0 3px;border-radius:4px;white-space:nowrap;opacity:.9}
 .warr svg{display:block}
 .dotm{width:12px;height:12px;border-radius:50%;background:var(--ink);border:2px solid var(--bg)}
@@ -115,8 +118,9 @@ svg text{font:11px Figtree,system-ui,sans-serif;fill:var(--mut)}
 <section class="panel" id="mapPanel">
   <h2>Wetterkarte</h2>
   <div class="mapbar">
-    <div class="seg" id="segMode"><button data-mode="fc" aria-pressed="true">Niederschlag</button><button data-mode="wd" aria-pressed="false">Wind &amp; Druck</button><button data-mode="rad" aria-pressed="false">Radar</button></div>
+    <div class="seg segs" id="segMode"><button data-mode="fc" aria-pressed="true">Niederschlag</button><button data-mode="tmp" aria-pressed="false">Temperatur</button><button data-mode="wd" aria-pressed="false">Wind &amp; Druck</button><button data-mode="th" aria-pressed="false">Thermik</button><button data-mode="rad" aria-pressed="false">Radar</button></div>
     <div class="seg" id="segAgg"><button data-agg="h" aria-pressed="true">Stündlich</button><button data-agg="d" aria-pressed="false">Tagessumme</button></div>
+    <select class="sel" id="lvl" style="width:auto;display:none" aria-label="Höhe"><option value="2m">Boden (2 m)</option><option value="925">ca. 800 m (925 hPa)</option><option value="850" selected>ca. 1500 m (850 hPa)</option><option value="700">ca. 3000 m (700 hPa)</option><option value="500">ca. 5500 m (500 hPa)</option></select>
   </div>
   <div id="map"></div>
   <div class="tl"><button class="ib" id="play" aria-label="Abspielen">▶</button><input type="range" id="slider" min="0" max="0" value="0" aria-label="Zeitpunkt"><span class="tlab num" id="tlab">–</span></div>
@@ -485,6 +489,69 @@ function isolines(P,NX,NY,step){ // P: Float32Array NX*NY, gibt {lvl:[[x1,y1,x2,
       if(pts.length===2)seg.push([...pts[0],...pts[1]]);else if(pts.length===4){seg.push([...pts[0],...pts[3]]);seg.push([...pts[1],...pts[2]])}}
     if(seg.length)out[L]=seg}
   return out}
+const memC={};
+async function loadPts(kind,lc,NX,NY,dx,dy,vars,days){
+  const key=`${kind}:${lc.lat},${lc.lon}`;if(memC[key]&&Date.now()-memC[key].ts<60*60e3)return memC[key];
+  const lat0=lc.lat-(NY-1)/2*dy,lon0=lc.lon-(NX-1)/2*dx,la=[],lo=[];
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){la.push((lat0+j*dy).toFixed(3));lo.push((lon0+i*dx).toFixed(3))}
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&hourly=${vars}&models=icon_seamless&forecast_days=${days}&timezone=Europe%2FBerlin`);
+  if(!r.ok)throw r.status;const j=await r.json(),a=Array.isArray(j)?j:[j];
+  const g={ts:Date.now(),NX,NY,dx,dy,lat0,lon0,times:a[0].hourly.time,el:a.map(x=>x.elevation??0),h:{}};
+  for(const v of vars.split(','))g.h[v]=a.map(x=>x.hourly[v]);memC[key]=g;return g}
+const PL=[1000,975,950,925,900,850,800,700];
+const TVARS='temperature_2m,'+[925,850,700,500].map(l=>'temperature_'+l+'hPa').join(',');
+const THVARS='temperature_2m,dew_point_2m,shortwave_radiation,'+PL.map(l=>`temperature_${l}hPa,geopotential_height_${l}hPa`).join(',');
+const TSTOPS=[[-30,[94,60,153]],[-20,[123,97,255]],[-10,[51,154,240]],[-2,[165,216,255]],[0,[230,245,255]],[2,[211,249,216]],[8,[140,233,154]],[14,[255,224,102]],[20,[255,169,77]],[26,[240,62,62]],[35,[134,14,74]]];
+const tcol=v=>{let i=0;while(i<TSTOPS.length-2&&v>TSTOPS[i+1][0])i++;const [a,ca]=TSTOPS[i],[b,cb]=TSTOPS[i+1],f=Math.max(0,Math.min(1,(v-a)/(b-a)));return ca.map((c,k)=>Math.round(c+(cb[k]-c)*f))};
+const THT=[0.5,1,1.5,2,2.5,3,3.5,4],THC=['#e7f5ff','#a5d8ff','#74c0fc','#69db7c','#fcc419','#ff922b','#f03e3e','#ae3ec9'],THCr=THC.map(hex);
+function thermal(g,k,t){
+  const T=g.h.temperature_2m[k][t],Td=g.h.dew_point_2m[k][t],sw=g.h.shortwave_radiation[k][t],z0=g.el[k];
+  if(T==null||sw==null)return null;
+  const cb=z0+125*Math.max(0,T-(Td??T)),tp0=T+1;let zp=z0,te=T,top=null;
+  for(const l of PL){const z=g.h['geopotential_height_'+l+'hPa'][k][t],tl=g.h['temperature_'+l+'hPa'][k][t];if(z==null||tl==null||z<=z0+30)continue;
+    const dp=tp0-0.0098*(z-z0)-tl,dprev=tp0-0.0098*(zp-z0)-te;
+    if(dp<=0){top=dprev>0?zp+(z-zp)*dprev/(dprev-dp):zp;break}zp=z;te=tl}
+  if(top==null)top=zp;
+  const D=Math.max(0,Math.min(top,cb)-z0),H=0.33*sw;
+  const w=sw<60||D<100?0:Math.cbrt(9.81/(T+273.15)*H/(1.2*1005)*D);
+  return {w,top,cb,cu:top>cb+100,z0}}
+function paint(g,val,colorAt,alpha){
+  const LF=window.L,S=12,W=(g.NX-1)*S+1,H=(g.NY-1)*S+1,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const cx=cv.getContext('2d'),im=cx.createImageData(W,H);
+  const at=(x,y)=>{const i=Math.min(g.NX-2,Math.floor(x)),j=Math.min(g.NY-2,Math.floor(y)),fx=x-i,fy=y-j,k=j*g.NX+i;return val[k]*(1-fx)*(1-fy)+val[k+1]*fx*(1-fy)+val[k+g.NX]*(1-fx)*fy+val[k+g.NX+1]*fx*fy};
+  for(let py=0;py<H;py++)for(let px=0;px<W;px++){const v=at(px/S,(H-1-py)/S);if(isNaN(v))continue;const rgb=colorAt(v);if(!rgb)continue;const o=(py*W+px)*4;im.data[o]=rgb[0];im.data[o+1]=rgb[1];im.data[o+2]=rgb[2];im.data[o+3]=alpha}
+  cx.putImageData(im,0,0);const url=cv.toDataURL(),b=[[g.lat0,g.lon0],[g.lat0+(g.NY-1)*g.dy,g.lon0+(g.NX-1)*g.dx]];
+  if(M.rad){M.map.removeLayer(M.rad);M.rad=null}
+  if(!M.ov)M.ov=LF.imageOverlay(url,b,{opacity:.75,attribution:'Daten: Open-Meteo / DWD'}).addTo(M.map);else{M.ov.setUrl(url);M.ov.setBounds(LF.latLngBounds(b))}
+  return at}
+function isoLayer(g,at,step,fmt,styleFn){
+  const LF=window.L,F=4,UX=(g.NX-1)*F+1,UY=(g.NY-1)*F+1,U=new Float32Array(UX*UY);for(let j=0;j<UY;j++)for(let i=0;i<UX;i++)U[j*UX+i]=at(i/F,j/F);
+  const iso=isolines(U,UX,UY,step),grp=LF.layerGroup(),ll=(x,y)=>[g.lat0+y/F*g.dy,g.lon0+x/F*g.dx];
+  for(const L in iso){const segs=iso[L],st=styleFn(+L);if(!st)continue;grp.addLayer(LF.polyline(segs.map(q=>[ll(q[0],q[1]),ll(q[2],q[3])]),{...st,interactive:false}));
+    let best=null,bd=1e9;for(const q of segs){const mx=(q[0]+q[2])/2,my=(q[1]+q[3])/2,d=Math.abs(mx-UX*0.65)+Math.abs(my-UY/2);if(mx>2&&my>2&&mx<UX-3&&my<UY-3&&d<bd){bd=d;best=[mx,my]}}
+    if(best)grp.addLayer(LF.marker(ll(best[0],best[1]),{icon:LF.divIcon({className:'',html:`<span class="iso">${fmt(+L)}</span>`,iconSize:null,iconAnchor:[14,8]}),interactive:false,keyboard:false}))}
+  return grp}
+const nearK=g=>{const lc=locs[cur];return Math.round((lc.lat-g.lat0)/g.dy)*g.NX+Math.round((lc.lon-g.lon0)/g.dx)};
+const TNOTE='Farben = Lufttemperatur in der gewählten Höhe, Linien alle 2 °C, dicke blaue Linie = 0 °C. Höhenangaben sind ungefähre Werte über Meereshöhe. Modell: ICON (DWD).';
+const THNOTE='Thermik w* = typische Aufwindgeschwindigkeit in m/s, eigene Berechnung aus Sonneneinstrahlung und Höhe der Durchmischung (ähnlich RASP). Steigen im Flugzeug/Gleitschirm ≈ w* minus Eigensinken. Schätzwert, keine Flugwetter-Freigabe.';
+function drawTemp(f){
+  const g=M.tg,t=f.idx[0],lv=$('#lvl').value,key=lv==='2m'?'temperature_2m':`temperature_${lv}hPa`,K=g.NX*g.NY,val=new Float32Array(K);
+  for(let k=0;k<K;k++){const v=g.h[key][k][t];val[k]=v==null?NaN:v}
+  const at=paint(g,val,tcol,170);
+  M.wl=isoLayer(g,at,2,v=>`${v}°`,L=>L===0?{color:'#1c7ed6',weight:2.8,opacity:.95}:L%4===0?{color:'#343a40',weight:1,opacity:.6}:null).addTo(M.map);
+  $('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`;
+  const k=nearK(g),lc=locs[cur],parts=[['Boden','temperature_2m'],['850 hPa','temperature_850hPa'],['700 hPa','temperature_700hPa'],['500 hPa','temperature_500hPa']].map(([n,v])=>`${n} ${nf(g.h[v][k][t],0)} °C`);
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: ${parts.join(' · ')}</b><br>${TNOTE}`;
+}
+function drawTherm(f){
+  const g=M.thg,t=f.idx[0],K=g.NX*g.NY,val=new Float32Array(K);
+  for(let k=0;k<K;k++){const r=thermal(g,k,t);val[k]=r?r.w:NaN}
+  paint(g,val,v=>{if(v<THT[0])return null;let c=0;while(c<THT.length-1&&v>=THT[c+1])c++;return THCr[c]},170);
+  $('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`;
+  const r=thermal(g,nearK(g),t),lc=locs[cur];
+  const txt=!r?'keine Daten':r.w<0.3?'keine nutzbare Thermik':`w* ${nf(r.w,1)} m/s · Thermik bis ca. ${nf(Math.min(r.top,r.cb),0)} m NN${r.cu?` · Cumulus, Basis ca. ${nf(r.cb,0)} m NN`:' · blau (ohne Wolken)'}`;
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: ${txt}</b><br>${THNOTE}`;
+}
 async function mapData(){
   if(!M.map)return;stopPlay();const lc=locs[cur];
   if(M.mode==='fc'){
@@ -494,6 +561,12 @@ async function mapData(){
     if(M.agg==='h')M.frames=g.times.map((t,i)=>({t,idx:[i]})).slice(i0);
     else{const ks=[...new Set(g.times.slice(i0).map(t=>t.slice(0,10)))];M.frames=ks.map(k=>({t:k,idx:g.times.map((t,i)=>i>=i0&&t.startsWith(k)?i:-1).filter(i=>i>=0)}))}
     $('#mapNote').innerHTML='Modell: ICON (DWD), bis 48 h ICON-D2, danach ICON-EU. Lila = Schnee. Raster ca. 17 km.';
+  }else if(M.mode==='tmp'||M.mode==='th'){
+    $('#mapNote').textContent='Lade Daten …';const lc2=locs[cur];
+    try{if(M.mode==='tmp')M.tg=await loadPts('tmp',lc2,15,15,1.0,0.6,TVARS,3);else M.thg=await loadPts('th',lc2,13,13,0.25,0.15,THVARS,2)}catch(e){$('#mapNote').textContent='Daten nicht erreichbar.';return}
+    const g=M.mode==='tmp'?M.tg:M.thg,nowKey=`${localDay()}T${pad(new Date().getHours())}:00`;let i0=g.times.indexOf(nowKey);if(i0<0)i0=0;
+    M.frames=g.times.map((t,i)=>({t,idx:[i]})).slice(i0);
+    M.start=0;if(M.mode==='th'){const h=new Date().getHours();if(h>=16||h<9){const nx=M.frames.findIndex(x=>x.t.slice(11,13)==='13'&&(h<9||x.t.slice(0,10)!==localDay()));if(nx>=0)M.start=nx}}
   }else if(M.mode==='wd'){
     $('#mapNote').textContent='Lade Wind und Luftdruck …';
     try{M.wind=await loadWind(lc)}catch(e){$('#mapNote').textContent='Winddaten nicht erreichbar.';return}
@@ -506,10 +579,12 @@ async function mapData(){
     M.frames=(M.radar.radar?.past||[]).map(f=>({t:f.time,path:f.path}));
     $('#mapNote').innerHTML='Gemessener Niederschlag der letzten 2 Stunden. Radar: <a href="https://www.rainviewer.com/" style="color:inherit">Weather data by RainViewer</a>';
   }
-  const sl=$('#slider');sl.max=Math.max(0,M.frames.length-1);M.i=M.mode==='rad'?M.frames.length-1:0;sl.value=M.i;
-  $('#segAgg').style.display=M.mode==='fc'?'':'none';const z=M.mode==='wd'?6:8;if(Math.abs(M.map.getZoom()-z)>=1.5||M.lastMode!==M.mode&&(M.mode==='wd'||M.lastMode==='wd'))M.map.setView([lc.lat,lc.lon],z);M.lastMode=M.mode;drawScale();drawFrame();
+  const sl=$('#slider');sl.max=Math.max(0,M.frames.length-1);M.i=M.mode==='rad'?M.frames.length-1:M.mode==='th'?(M.start||0):0;sl.value=M.i;
+  $('#segAgg').style.display=M.mode==='fc'?'':'none';$('#lvl').style.display=M.mode==='tmp'?'':'none';const big=m=>m==='wd'||m==='tmp',z=big(M.mode)?6:8;if(Math.abs(M.map.getZoom()-z)>=1.5||M.lastMode!==M.mode&&(big(M.mode)!==big(M.lastMode)))M.map.setView([lc.lat,lc.lon],z);M.lastMode=M.mode;drawScale();drawFrame();
 }
 function drawScale(){
+  if(M.mode==='tmp'){const st=[-20,-10,0,10,20,30];$('#scale').innerHTML=`<div style="flex:1"><div class="gbar" style="background:linear-gradient(90deg,${st.map(v=>`rgb(${tcol(v)})`).join(',')})"></div><div style="display:flex;justify-content:space-between">${st.map(v=>`<span style="padding:0">${v}°</span>`).join('')}</div></div>`;return}
+  if(M.mode==='th'){$('#scale').innerHTML=THT.map((v,i)=>`<span style="--c:${THC[i]}">${nf(v,1)}</span>`).join('')+'<span style="--c:transparent">m/s</span>';return}
   if(M.mode==='wd'){$('#scale').innerHTML=WT.map((v,i)=>`<span style="--c:${WC[i]}">${v}</span>`).join('')+'<span style="--c:transparent">km/h</span>';return}
   if(M.mode==='rad'){$('#scale').innerHTML=['leicht','mäßig','stark','sehr stark'].map((t,i)=>`<span style="--c:${['#88ddee','#0099cc','#ffaa00','#c10000'][i]}">${t}</span>`).join('');return}
   const th=TH[M.agg];$('#scale').innerHTML=th.map((v,i)=>`<span style="--c:${MC[i]}">${nf(v,v<1?1:0)}</span>`).join('')+`<span style="--c:transparent">${M.agg==='h'?'mm/h':'mm/Tag'}</span>`;
@@ -518,6 +593,8 @@ function drawFrame(){
   const LF=window.L,f=M.frames[M.i];if(!f||!M.map)return;
   if(M.wl){M.map.removeLayer(M.wl);M.wl=null}
   if(M.mode==='wd'){drawWind(f);return}
+  if(M.mode==='tmp'){drawTemp(f);return}
+  if(M.mode==='th'){drawTherm(f);return}
   if(M.mode==='rad'){
     if(M.ov){M.map.removeLayer(M.ov);M.ov=null}
     const url=`${M.radar.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`;
@@ -566,12 +643,13 @@ function drawWind(f){
 function stopPlay(){clearInterval(M.timer);M.timer=null;$('#play').textContent='▶'}
 $('#play').onclick=()=>{if(M.timer){stopPlay();return}if(!M.frames.length)return;$('#play').textContent='❚❚';
   M.timer=setInterval(()=>{M.i=(M.i+1)%M.frames.length;$('#slider').value=M.i;drawFrame()},M.mode==='rad'?600:500)};
+$('#lvl').addEventListener('change',()=>drawFrame());
 $('#slider').addEventListener('input',e=>{M.i=+e.target.value;drawFrame()});
 $('#segMode').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;M.mode=b.dataset.mode;
-  $('#segMode').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));mapData()});
+  $('#segMode').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));b.scrollIntoView({block:'nearest',inline:'nearest'});mapData()});
 $('#segAgg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;M.agg=b.dataset.agg;
   $('#segAgg').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));mapData()});
-function mapLoc(){if(!M.map)return;const lc=locs[cur];M.map.setView([lc.lat,lc.lon],M.map.getZoom());drawDots();if(M.mode==='fc')mapData()}
+function mapLoc(){if(!M.map)return;const lc=locs[cur];M.map.setView([lc.lat,lc.lon],M.map.getZoom());drawDots();if(M.mode!=='rad')mapData()}
 const mapIO=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){mapIO.disconnect();initMap()}},{rootMargin:'300px'});
 mapIO.observe($('#mapPanel'));
 
