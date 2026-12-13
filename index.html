@@ -107,6 +107,7 @@ svg text{font:11px Figtree,system-ui,sans-serif;fill:var(--mut)}
 .scale span{flex:1;text-align:center;padding-top:14px;position:relative;white-space:nowrap}
 .scale span::before{content:"";position:absolute;left:1px;right:1px;top:0;height:10px;border-radius:2px;background:var(--c)}
 .leaflet-container{font:12px Figtree,system-ui,sans-serif}
+.osm-dark{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
 .dotm{width:12px;height:12px;border-radius:50%;background:var(--ink);border:2px solid var(--bg)}
 </style>
 <section class="panel" id="mapPanel">
@@ -137,7 +138,7 @@ svg text{font:11px Figtree,system-ui,sans-serif;fill:var(--mut)}
 footer{font-size:13px;color:var(--mut);padding:10px 0 40px;border-top:1px solid var(--line)}
 footer a{color:inherit}
 </style>
-<footer>Wetterdaten: <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0), Modelle von DWD, EZMW/ECMWF, NOAA, Météo-France, UK Met Office, KNMI, DMI, ECCC. Karte: © OpenStreetMap, © CARTO, Radar: RainViewer. Schneehöhe „abgeleitet“ ist eine eigene Näherung (Schneeanteil nach Feuchttemperatur, temperaturabhängige Dichte, Schmelze per Gradstunden) – keine amtliche Vorhersage.</footer>
+<footer>Wetterdaten: <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0), Modelle von DWD, EZMW/ECMWF, NOAA, Météo-France, UK Met Office, KNMI, DMI, ECCC. Karte: © OpenStreetMap-Mitwirkende, Radar: RainViewer. Schneehöhe „abgeleitet“ ist eine eigene Näherung (Schneeanteil nach Feuchttemperatur, temperaturabhängige Dichte, Schmelze per Gradstunden) – keine amtliche Vorhersage.</footer>
 </main>
 
 <style>
@@ -449,10 +450,7 @@ async function initMap(){
   if(M.map)return;try{await loadLeaflet()}catch(e){$('#mapNote').textContent='Karte konnte nicht geladen werden (keine Verbindung).';return}
   const LF=window.L,dark=matchMedia('(prefers-color-scheme: dark)').matches&&document.documentElement.dataset.theme!=='light';
   const lc=locs[cur];M.map=LF.map('map',{attributionControl:true,zoomSnap:0.5}).setView([lc.lat,lc.lon],8);
-  M.map.createPane('labels');M.map.getPane('labels').style.zIndex=650;M.map.getPane('labels').style.pointerEvents='none';
-  const st=dark?'dark':'light',att='© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/">CARTO</a>';
-  LF.tileLayer(`https://{s}.basemaps.cartocdn.com/${st}_nolabels/{z}/{x}/{y}{r}.png`,{attribution:att,subdomains:'abcd',maxZoom:12}).addTo(M.map);
-  LF.tileLayer(`https://{s}.basemaps.cartocdn.com/${st}_only_labels/{z}/{x}/{y}{r}.png`,{pane:'labels',subdomains:'abcd',maxZoom:12}).addTo(M.map);
+  LF.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende',maxZoom:12,className:dark?'osm-dark':''}).addTo(M.map);
   M.dots=LF.layerGroup().addTo(M.map);drawDots();
   await mapData();
 }
@@ -507,7 +505,7 @@ function drawFrame(){
     im.data[o]=rgb[0];im.data[o+1]=rgb[1];im.data[o+2]=rgb[2];im.data[o+3]=190}
   cx.putImageData(im,0,0);const url=cv.toDataURL();
   const b=[[g.lat0,g.lon0],[g.lat0+(g.NY-1)*g.dy,g.lon0+(g.NX-1)*g.dx]];
-  if(!M.ov)M.ov=LF.imageOverlay(url,b,{opacity:.85,attribution:'Vorhersage: Open-Meteo / DWD'}).addTo(M.map);else{M.ov.setUrl(url);M.ov.setBounds(LF.latLngBounds(b))}
+  if(!M.ov)M.ov=LF.imageOverlay(url,b,{opacity:.7,attribution:'Vorhersage: Open-Meteo / DWD'}).addTo(M.map);else{M.ov.setUrl(url);M.ov.setBounds(LF.latLngBounds(b))}
   if(M.agg==='h'){$('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`}
   else{const L2=dayLabel(f.t);$('#tlab').textContent=`${L2.wd} ${L2.dm}`}
 }
