@@ -108,12 +108,14 @@ svg text{font:11px Figtree,system-ui,sans-serif;fill:var(--mut)}
 .scale span::before{content:"";position:absolute;left:1px;right:1px;top:0;height:10px;border-radius:2px;background:var(--c)}
 .leaflet-container{font:12px Figtree,system-ui,sans-serif}
 .osm-dark{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
+.iso{font:600 11px Figtree,sans-serif;color:var(--ink);background:var(--bg);padding:0 3px;border-radius:4px;white-space:nowrap;opacity:.9}
+.warr svg{display:block}
 .dotm{width:12px;height:12px;border-radius:50%;background:var(--ink);border:2px solid var(--bg)}
 </style>
 <section class="panel" id="mapPanel">
-  <h2>Niederschlagskarte</h2>
+  <h2>Wetterkarte</h2>
   <div class="mapbar">
-    <div class="seg" id="segMode"><button data-mode="fc" aria-pressed="true">Vorhersage</button><button data-mode="rad" aria-pressed="false">Radar</button></div>
+    <div class="seg" id="segMode"><button data-mode="fc" aria-pressed="true">Niederschlag</button><button data-mode="wd" aria-pressed="false">Wind &amp; Druck</button><button data-mode="rad" aria-pressed="false">Radar</button></div>
     <div class="seg" id="segAgg"><button data-agg="h" aria-pressed="true">Stündlich</button><button data-agg="d" aria-pressed="false">Tagessumme</button></div>
   </div>
   <div id="map"></div>
@@ -197,7 +199,7 @@ const DEF_LOCS=[{name:'Potsdam',lat:52.3906,lon:13.0645},{name:'Berlin',lat:52.4
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-const nf=(v,d=0)=>v==null||isNaN(v)?'–':v.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d});
+const nf=(v,d=0)=>v==null||isNaN(v)?'–':v.toLocaleString('de-DE',{minimumFractionDigits:d,maximumFractionDigits:d,useGrouping:false});
 const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
 const pad=n=>String(n).padStart(2,'0');
 const localDay=(d=new Date())=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -464,6 +466,25 @@ async function loadGrid(lc){
   if(!r.ok)throw r.status;const j=await r.json(),a=Array.isArray(j)?j:[j];
   const g={ts:Date.now(),NX,NY,dx,dy,lat0,lon0,times:a[0].hourly.time,p:a.map(x=>x.hourly.precipitation),s:a.map(x=>x.hourly.snowfall)};ls.set(key,g);return g;
 }
+const WDNOTE='Linien = Isobaren (Luftdruck auf Meereshöhe, alle 2 hPa; rot = Tief, blau = Hoch). Pfeile zeigen, wohin der Wind weht; Farbe = mittlere Windgeschwindigkeit. Modell: ICON (DWD).';
+const WC=['#d3f9d8','#8ce99a','#ffe066','#ffa94d','#ff6b6b','#e03131','#ae3ec9','#5f3dc4'],WT=[10,20,30,40,50,60,75,90],WCr=WC.map(hex);
+async function loadWind(lc){
+  const key=`wm:wind:${lc.lat},${lc.lon}`,c=ls.get(key,null);if(c&&Date.now()-c.ts<60*60e3)return c;
+  const NX=15,NY=15,dx=1.0,dy=0.6,lat0=lc.lat-(NY-1)/2*dy,lon0=lc.lon-(NX-1)/2*dx,la=[],lo=[];
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++){la.push((lat0+j*dy).toFixed(2));lo.push((lon0+i*dx).toFixed(2))}
+  const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&hourly=pressure_msl,wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=icon_seamless&forecast_days=3&timezone=Europe%2FBerlin`);
+  if(!r.ok)throw r.status;const j=await r.json(),a=Array.isArray(j)?j:[j];
+  const g={ts:Date.now(),NX,NY,dx,dy,lat0,lon0,times:a[0].hourly.time,pr:a.map(x=>x.hourly.pressure_msl),ws:a.map(x=>x.hourly.wind_speed_10m),wd:a.map(x=>x.hourly.wind_direction_10m),wg:a.map(x=>x.hourly.wind_gusts_10m)};ls.set(key,g);return g;
+}
+function isolines(P,NX,NY,step){ // P: Float32Array NX*NY, gibt {lvl:[[x1,y1,x2,y2],...]}
+  let mn=Infinity,mx=-Infinity;for(const v of P){if(v<mn)mn=v;if(v>mx)mx=v}
+  const out={};for(let L=Math.ceil(mn/step)*step;L<=mx;L+=step){const seg=[];
+    for(let j=0;j<NY-1;j++)for(let i=0;i<NX-1;i++){const a=P[j*NX+i],b=P[j*NX+i+1],c=P[(j+1)*NX+i+1],d=P[(j+1)*NX+i];
+      const pts=[],e=(v1,v2,x1,y1,x2,y2)=>{if((v1<L)!==(v2<L)){const t=(L-v1)/(v2-v1);pts.push([x1+(x2-x1)*t,y1+(y2-y1)*t])}};
+      e(a,b,i,j,i+1,j);e(b,c,i+1,j,i+1,j+1);e(d,c,i,j+1,i+1,j+1);e(a,d,i,j,i,j+1);
+      if(pts.length===2)seg.push([...pts[0],...pts[1]]);else if(pts.length===4){seg.push([...pts[0],...pts[3]]);seg.push([...pts[1],...pts[2]])}}
+    if(seg.length)out[L]=seg}
+  return out}
 async function mapData(){
   if(!M.map)return;stopPlay();const lc=locs[cur];
   if(M.mode==='fc'){
@@ -473,6 +494,12 @@ async function mapData(){
     if(M.agg==='h')M.frames=g.times.map((t,i)=>({t,idx:[i]})).slice(i0);
     else{const ks=[...new Set(g.times.slice(i0).map(t=>t.slice(0,10)))];M.frames=ks.map(k=>({t:k,idx:g.times.map((t,i)=>i>=i0&&t.startsWith(k)?i:-1).filter(i=>i>=0)}))}
     $('#mapNote').innerHTML='Modell: ICON (DWD), bis 48 h ICON-D2, danach ICON-EU. Lila = Schnee. Raster ca. 17 km.';
+  }else if(M.mode==='wd'){
+    $('#mapNote').textContent='Lade Wind und Luftdruck …';
+    try{M.wind=await loadWind(lc)}catch(e){$('#mapNote').textContent='Winddaten nicht erreichbar.';return}
+    const g=M.wind,nowKey=`${localDay()}T${pad(new Date().getHours())}:00`;let i0=g.times.indexOf(nowKey);if(i0<0)i0=0;
+    M.frames=g.times.map((t,i)=>({t,idx:[i]})).slice(i0);
+    $('#mapNote').innerHTML=WDNOTE;
   }else{
     $('#mapNote').textContent='Lade Radar …';
     try{M.radar=await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json()}catch(e){$('#mapNote').textContent='Radar nicht erreichbar.';return}
@@ -480,14 +507,17 @@ async function mapData(){
     $('#mapNote').innerHTML='Gemessener Niederschlag der letzten 2 Stunden. Radar: <a href="https://www.rainviewer.com/" style="color:inherit">Weather data by RainViewer</a>';
   }
   const sl=$('#slider');sl.max=Math.max(0,M.frames.length-1);M.i=M.mode==='rad'?M.frames.length-1:0;sl.value=M.i;
-  $('#segAgg').style.display=M.mode==='fc'?'':'none';drawScale();drawFrame();
+  $('#segAgg').style.display=M.mode==='fc'?'':'none';const z=M.mode==='wd'?6:8;if(Math.abs(M.map.getZoom()-z)>=1.5||M.lastMode!==M.mode&&(M.mode==='wd'||M.lastMode==='wd'))M.map.setView([lc.lat,lc.lon],z);M.lastMode=M.mode;drawScale();drawFrame();
 }
 function drawScale(){
+  if(M.mode==='wd'){$('#scale').innerHTML=WT.map((v,i)=>`<span style="--c:${WC[i]}">${v}</span>`).join('')+'<span style="--c:transparent">km/h</span>';return}
   if(M.mode==='rad'){$('#scale').innerHTML=['leicht','mäßig','stark','sehr stark'].map((t,i)=>`<span style="--c:${['#88ddee','#0099cc','#ffaa00','#c10000'][i]}">${t}</span>`).join('');return}
   const th=TH[M.agg];$('#scale').innerHTML=th.map((v,i)=>`<span style="--c:${MC[i]}">${nf(v,v<1?1:0)}</span>`).join('')+`<span style="--c:transparent">${M.agg==='h'?'mm/h':'mm/Tag'}</span>`;
 }
 function drawFrame(){
   const LF=window.L,f=M.frames[M.i];if(!f||!M.map)return;
+  if(M.wl){M.map.removeLayer(M.wl);M.wl=null}
+  if(M.mode==='wd'){drawWind(f);return}
   if(M.mode==='rad'){
     if(M.ov){M.map.removeLayer(M.ov);M.ov=null}
     const url=`${M.radar.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`;
@@ -508,6 +538,30 @@ function drawFrame(){
   if(!M.ov)M.ov=LF.imageOverlay(url,b,{opacity:.7,attribution:'Vorhersage: Open-Meteo / DWD'}).addTo(M.map);else{M.ov.setUrl(url);M.ov.setBounds(LF.latLngBounds(b))}
   if(M.agg==='h'){$('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`}
   else{const L2=dayLabel(f.t);$('#tlab').textContent=`${L2.wd} ${L2.dm}`}
+}
+function drawWind(f){
+  const LF=window.L,g=M.wind,K=g.NX*g.NY,t=f.idx[0];if(M.rad){M.map.removeLayer(M.rad);M.rad=null}
+  const ws=new Float32Array(K),pr=new Float32Array(K);for(let k=0;k<K;k++){ws[k]=g.ws[k][t]??0;pr[k]=g.pr[k][t]??1013}
+  const S=12,W=(g.NX-1)*S+1,H=(g.NY-1)*S+1,cv=document.createElement('canvas');cv.width=W;cv.height=H;
+  const cx=cv.getContext('2d'),im=cx.createImageData(W,H);
+  const at=(a,x,y)=>{const i=Math.min(g.NX-2,Math.floor(x)),j=Math.min(g.NY-2,Math.floor(y)),fx=x-i,fy=y-j,k=j*g.NX+i;return a[k]*(1-fx)*(1-fy)+a[k+1]*fx*(1-fy)+a[k+g.NX]*(1-fx)*fy+a[k+g.NX+1]*fx*fy};
+  for(let py=0;py<H;py++)for(let px=0;px<W;px++){const v=at(ws,px/S,(H-1-py)/S);if(v<WT[0])continue;let c=0;while(c<WT.length-1&&v>=WT[c+1])c++;const o=(py*W+px)*4,rgb=WCr[c];im.data[o]=rgb[0];im.data[o+1]=rgb[1];im.data[o+2]=rgb[2];im.data[o+3]=150}
+  cx.putImageData(im,0,0);const url=cv.toDataURL(),b=[[g.lat0,g.lon0],[g.lat0+(g.NY-1)*g.dy,g.lon0+(g.NX-1)*g.dx]];
+  if(!M.ov)M.ov=LF.imageOverlay(url,b,{opacity:.7,attribution:'Wind/Druck: Open-Meteo / DWD'}).addTo(M.map);else{M.ov.setUrl(url);M.ov.setBounds(LF.latLngBounds(b))}
+  // Isobaren auf 4fach verfeinertem Gitter
+  const F=4,UX=(g.NX-1)*F+1,UY=(g.NY-1)*F+1,U=new Float32Array(UX*UY);for(let j=0;j<UY;j++)for(let i=0;i<UX;i++)U[j*UX+i]=at(pr,i/F,j/F);
+  const iso=isolines(U,UX,UY,2),grp=LF.layerGroup(),ll=(x,y)=>[g.lat0+y/F*g.dy,g.lon0+x/F*g.dx];
+  for(const L in iso){const segs=iso[L];grp.addLayer(LF.polyline(segs.map(q=>[ll(q[0],q[1]),ll(q[2],q[3])]),{color:L<1000?'#c92a2a':L>1025?'#1864ab':'#343a40',weight:L%10===0?2.2:1.3,opacity:.85,interactive:false}));
+    const cxm=UX/2,cym=UY/2;let best=null,bd=1e9;for(const q of segs){const mx=(q[0]+q[2])/2,my=(q[1]+q[3])/2,d=Math.abs(mx-cxm*1.3)+Math.abs(my-cym);if(mx>2&&my>2&&mx<UX-3&&my<UY-3&&d<bd){bd=d;best=[mx,my]}}
+    if(best)grp.addLayer(LF.marker(ll(best[0],best[1]),{icon:LF.divIcon({className:'',html:`<span class="iso">${L}</span>`,iconSize:null,iconAnchor:[14,8]}),interactive:false,keyboard:false}))}
+  for(let j=0;j<g.NY;j++)for(let i=0;i<g.NX;i++){const k=j*g.NX+i,sp=g.ws[k][t],dir=g.wd[k][t];if(sp==null||dir==null)continue;
+    let c=0;while(c<WT.length-1&&sp>=WT[c+1])c++;const col=sp<WT[0]?'#868e96':['#2b8a3e','#2b8a3e','#e67700','#d9480f','#c92a2a','#a61e4d','#862e9c','#5f3dc4'][c],len=10+Math.min(12,sp/6);
+    grp.addLayer(LF.marker([g.lat0+j*g.dy,g.lon0+i*g.dx],{icon:LF.divIcon({className:'warr',html:`<svg width="26" height="26" viewBox="-13 -13 26 26" style="transform:rotate(${dir+180}deg)"><path d="M0 ${len/2}V${-len/2+4}" stroke="${col}" stroke-width="2.4"/><path d="M-4.5 ${-len/2+5}L0 ${-len/2-1}L4.5 ${-len/2+5}Z" fill="${col}"/></svg>`,iconSize:[26,26],iconAnchor:[13,13]}),interactive:false,keyboard:false}))}
+  M.wl=grp.addTo(M.map);
+  $('#tlab').textContent=`${dayLabel(f.t.slice(0,10)).wd} ${f.t.slice(11,13)} Uhr`;
+  const lc=locs[cur],ci=Math.round((lc.lon-g.lon0)/g.dx),cj=Math.round((lc.lat-g.lat0)/g.dy),ck=cj*g.NX+ci;
+  const dn=['N','NO','O','SO','S','SW','W','NW'][Math.round(((g.wd[ck][t]??0)%360)/45)%8];
+  $('#mapNote').innerHTML=`<b style="color:var(--ink)">${esc(lc.name)}: Wind aus ${dn}, ${nf(g.ws[ck][t],0)} km/h, Böen ${nf(g.wg[ck][t],0)} km/h, ${nf(g.pr[ck][t],0)} hPa</b><br>${WDNOTE}`;
 }
 function stopPlay(){clearInterval(M.timer);M.timer=null;$('#play').textContent='▶'}
 $('#play').onclick=()=>{if(M.timer){stopPlay();return}if(!M.frames.length)return;$('#play').textContent='❚❚';
